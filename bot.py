@@ -10,9 +10,6 @@ import urllib.request
 from google import genai
 from twitchio.ext import commands
 
-# ==========================================
-# الإعدادات (تُقرأ تلقائياً من السيرفر السحابي)
-# ==========================================
 TWITCH_TOKEN = os.getenv('TWITCH_TOKEN', '')
 GEMINI_API_KEY = os.getenv('GEMINI_API_KEY', '')
 BOT_CHANNEL = os.getenv('BOT_CHANNEL', '28duckybot').lower()
