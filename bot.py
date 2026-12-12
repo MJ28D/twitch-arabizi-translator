@@ -43,8 +43,9 @@ client = genai.Client(api_key=GEMINI_API_KEY)
 
 
 def send_discord_log(title: str, description: str, color: int = 0xFFD700):
-  """إرسال تنبيهات وتقارير البوت إلى ديسكورد مع معالجة الـ Rate Limit (429)."""
+  """إرسال تنبيهات البوت إلى ديسكورد مع طباعة حالة الرد في الـ Logs."""
   if not DISCORD_WEBHOOK_URL:
+    print('تنبيه: DISCORD_WEBHOOK_URL غير موجود!')
     return
 
   def _post():
@@ -60,29 +61,20 @@ def send_discord_log(title: str, description: str, color: int = 0xFFD700):
     data = json.dumps(payload).encode('utf-8')
     headers = {
         'Content-Type': 'application/json',
-        'User-Agent': '28duckybot-Monitor/1.0',
+        'User-Agent': 'DiscordBot (https://github.com/MJ28D/twitch-arabizi-translator, 1.0)',
     }
 
-    for attempt in range(3):
-      try:
-        req = urllib.request.Request(
-            DISCORD_WEBHOOK_URL,
-            data=data,
-            headers=headers,
-            method='POST',
-        )
-        urllib.request.urlopen(req, timeout=5)
-        return
-      except urllib.error.HTTPError as e:
-        if e.code == 429:
-          retry_after = float(e.headers.get('Retry-After', 5))
-          time.sleep(min(retry_after, 15))
-        else:
-          print(f'فشل إرسال إشعار ديسكورد: HTTP {e.code}')
-          return
-      except Exception as e:
-        print(f'فشل إرسال إشعار ديسكورد: {e}')
-        return
+    try:
+      req = urllib.request.Request(
+          DISCORD_WEBHOOK_URL.strip(),
+          data=data,
+          headers=headers,
+          method='POST',
+      )
+      with urllib.request.urlopen(req, timeout=10) as resp:
+        print(f'تم إرسال إشعار ديسكورد بنجاح: HTTP {resp.status}')
+    except Exception as e:
+      print(f'فشل إرسال إشعار ديسكورد: {type(e).__name__} - {e}')
 
   threading.Thread(target=_post, daemon=True).start()
 
