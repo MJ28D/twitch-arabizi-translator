@@ -1,4 +1,5 @@
 from collections import defaultdict, deque
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
@@ -17,6 +18,7 @@ ADMIN_USER = os.getenv('ADMIN_USER', '28ducky').lower()
 
 UPSTASH_URL = os.getenv('UPSTASH_REDIS_REST_URL', '')
 UPSTASH_TOKEN = os.getenv('UPSTASH_REDIS_REST_TOKEN', '')
+DISCORD_WEBHOOK_URL = os.getenv('DISCORD_WEBHOOK_URL', '')
 # ==========================================
 
 CHANNELS_FILE = 'joined_channels.json'
@@ -29,7 +31,47 @@ channel_emotes = defaultdict(set)
 last_translation_time = defaultdict(float)
 ignored_bots = {'nightbot', 'streamelements', 'moobot', 'fossabot'}
 
+bot_start_time = time.time()
+stats = {
+    'translations_total': 0,
+    'translations_since_report': 0,
+    'errors_since_report': 0,
+}
+
 client = genai.Client(api_key=GEMINI_API_KEY)
+
+
+def send_discord_log(title: str, description: str, color: int = 0xFFD700):
+  """إرسال تنبيهات وتقارير البوت إلى ديسكورد في الخلفية بدون تأخير الشات."""
+  if not DISCORD_WEBHOOK_URL:
+    return
+
+  def _post():
+    payload = {
+        'embeds': [{
+            'title': title,
+            'description': description,
+            'color': color,
+            'timestamp': datetime.now(timezone.utc).isoformat(),
+            'footer': {'text': '28duckybot Monitor'},
+        }]
+    }
+    try:
+      data = json.dumps(payload).encode('utf-8')
+      req = urllib.request.Request(
+          DISCORD_WEBHOOK_URL,
+          data=data,
+          headers={
+              'Content-Type': 'application/json',
+              'User-Agent': '28duckybot-Monitor/1.0',
+          },
+          method='POST',
+      )
+      urllib.request.urlopen(req, timeout=5)
+    except Exception as e:
+      print(f'فشل إرسال إشعار ديسكورد: {e}')
+
+  threading.Thread(target=_post, daemon=True).start()
 
 
 def load_channels():
@@ -48,6 +90,11 @@ def load_channels():
           return base
     except Exception as e:
       print(f'خطأ في قراءة Upstash (channels): {e}')
+      send_discord_log(
+          ' خطأ في Upstash Redis',
+          f'فشل قراءة القنوات من السحابة:\n```{e}```',
+          0xE67E22,
+      )
 
   if os.path.exists(CHANNELS_FILE):
     try:
@@ -70,6 +117,11 @@ def save_channels(channels_dict):
       return
     except Exception as e:
       print(f'خطأ في الحفظ بـ Upstash (channels): {e}')
+      send_discord_log(
+          ' خطأ في Upstash Redis',
+          f'فشل حفظ القنوات في السحابة:\n```{e}```',
+          0xE67E22,
+      )
 
   with open(CHANNELS_FILE, 'w', encoding='utf-8') as f:
     json.dump(channels_dict, f, ensure_ascii=False, indent=2)
@@ -119,6 +171,24 @@ def save_modes(modes_dict):
 
 active_channels = load_channels()
 channel_modes = load_modes()
+
+
+def periodic_status_report():
+  interval = 6 * 3600  # 6 ساعات
+  while True:
+    time.sleep(interval)
+    uptime_hours = round((time.time() - bot_start_time) / 3600, 1)
+    enabled_count = sum(1 for v in active_channels.values() if v)
+    desc = (
+        f'• **مدة التشغيل المتواصل:** `{uptime_hours}` ساعة\n'
+        f'• **القنوات النشطة حالياً:** `{enabled_count}` من أصل `{len(active_channels)}`\n'
+        f'• **الترجمات آخر 6 ساعات:** `{stats["translations_since_report"]}`\n'
+        f'• **إجمالي الترجمات منذ التشغيل:** `{stats["translations_total"]}`\n'
+        f'• **الأخطاء آخر 6 ساعات:** `{stats["errors_since_report"]}`'
+    )
+    send_discord_log(' تقرير الحالة الدوري (كل 6 ساعات)', desc, 0x3498DB)
+    stats['translations_since_report'] = 0
+    stats['errors_since_report'] = 0
 
 
 def fetch_7tv_emotes(channel_name):
@@ -201,7 +271,7 @@ def needs_check(text):
     return False
   if len(text) > 250:
     return False
-  # تجاهل الرسائل المكتوبة بالعربي أصلاً
+  
   if re.search(r'[\u0600-\u06FF]', text):
     return False
   if not re.search(r'[a-zA-Z]{2,}', text):
@@ -275,7 +345,7 @@ def build_prompt(mode, clean_text, recent_context, chatters_list):
         + f'\nأعطني النتيجة فقط بدون أي شرح:\n{clean_text}'
     )
 
-  # الوضع الافتراضي: arabizi
+  
   task_rules = (
       'المطلوب (وضع ترجمة العربيزي فقط):\n'
       '- إذا كانت الرسالة التالية مكتوبة بالعربيزي، ترجمها للعربي باللهجة'
@@ -305,6 +375,13 @@ class PublicArabiziBot(commands.Bot):
 
   async def event_ready(self):
     print(f' البوت شغال الآن في {len(active_channels)} قناة!')
+    channels_preview = ', '.join(list(active_channels.keys())[:15])
+    send_discord_log(
+        ' البوت اشتغل بنجاح',
+        f'• **عدد القنوات المسجلة:** `{len(active_channels)}`\n'
+        f'• **القنوات:** `{channels_preview}`',
+        0x2ECC71,
+    )
     for ch in active_channels.keys():
       threading.Thread(
           target=fetch_7tv_emotes, args=(ch,), daemon=True
@@ -355,9 +432,19 @@ class PublicArabiziBot(commands.Bot):
 
         if result.upper() != 'SKIP' and result != '':
           last_translation_time[channel_name] = time.time()
+          stats['translations_total'] += 1
+          stats['translations_since_report'] += 1
           await message.channel.send(f' @{message.author.name}: {result}')
       except Exception as e:
+        stats['errors_since_report'] += 1
         print(f'خطأ في قناة {channel_name}: {e}')
+        send_discord_log(
+            ' خطأ أثناء الترجمة (Gemini API)',
+            f'• **القناة:** `{channel_name}`\n'
+            f'• **الرسالة:** `{clean_text[:100]}`\n'
+            f'• **الخطأ:** ```{str(e)[:400]}```',
+            0xE74C3C,
+        )
 
   @commands.command(name='mode')
   async def mode_cmd(self, ctx, new_mode: str = None):
@@ -395,6 +482,13 @@ class PublicArabiziBot(commands.Bot):
         'both': 'ترجمة العربيزي والإنجليزي معاً إلى عربي (both)',
     }
     await ctx.send(f' تم تحديث وضع الترجمة إلى: {labels[choice]}')
+    send_discord_log(
+        ' تغيير وضع الترجمة (!mode)',
+        f'• **القناة:** `{channel_name}`\n'
+        f'• **الوضع الجديد:** `{choice}`\n'
+        f'• **بواسطة:** `{ctx.author.name}`',
+        0x3498DB,
+    )
 
   @commands.command(name='join')
   async def join_cmd(self, ctx, target_channel: str = None):
@@ -418,6 +512,12 @@ class PublicArabiziBot(commands.Bot):
       await ctx.send(
           f' حياك @{target}! دخلت قناتك وشغلت الترجمة. (لا تنسى تكتب'
           f' /mod {BOT_CHANNEL} في قناتك عشان ما يوقف البوت).'
+      )
+      send_discord_log(
+          ' قناة جديدة انضمت للبوت',
+          f'• **القناة:** `{target}`\n'
+          f'• **إجمالي القنوات الآن:** `{len(active_channels)}`',
+          0x2ECC71,
       )
     else:
       await ctx.send(
@@ -446,6 +546,12 @@ class PublicArabiziBot(commands.Bot):
         save_modes(channel_modes)
       await ctx.send(f' تم إخراج البوت من قناة {target}.')
       await self.part_channels([target])
+      send_discord_log(
+          '➖ قناة غادرت البوت',
+          f'• **القناة:** `{target}`\n'
+          f'• **إجمالي القنوات الآن:** `{len(active_channels)}`',
+          0xE74C3C,
+      )
 
   @commands.command(name='off')
   async def off_cmd(self, ctx):
@@ -474,5 +580,14 @@ class PublicArabiziBot(commands.Bot):
 
 if __name__ == '__main__':
   threading.Thread(target=run_health_server, daemon=True).start()
+  threading.Thread(target=periodic_status_report, daemon=True).start()
   bot = PublicArabiziBot()
-  bot.run()
+  try:
+    bot.run()
+  except Exception as e:
+    send_discord_log(
+        ' توقف البوت بشكل مفاجئ!',
+        f'حدث خطأ فادح أوقف البوت:\n```{str(e)[:500]}```',
+        0xE74C3C,
+    )
+    raise
