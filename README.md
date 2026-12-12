@@ -28,7 +28,7 @@ A real-time Twitch chatbot that detects and translates Gulf/Saudi **Arabizi** (A
 
 1. **Clone the repository:**
    ```bash
-   git clone [https://github.com/MJ28D/twitch-arabizi-translator.git](https://github.com/MJ28D/twitch-arabizi-translator.git)
+   git clone https://github.com/MJ28D/twitch-arabizi-translator.git
    cd twitch-arabizi-translator
    ```
 
