@@ -191,94 +191,106 @@ def run_health_server():
   server.serve_forever()
 
 
-def needs_check(text, mode='arabizi'):
-  """تحدد هل الرسالة تستحق الفحص وترجع نوع الترجمة المطلوب ('arabizi' أو 'en') أو None."""
+def needs_check(text):
   if (
       not text
       or text.startswith('!')
       or text.startswith('http')
       or text.startswith('@')
   ):
-    return None
+    return False
   if len(text) > 250:
-    return None
+    return False
+  # تجاهل الرسائل المكتوبة بالعربي أصلاً
+  if re.search(r'[\u0600-\u06FF]', text):
+    return False
+  if not re.search(r'[a-zA-Z]{2,}', text):
+    return False
 
-  has_arabic = bool(re.search(r'[\u0600-\u06FF]', text))
-  has_latin = bool(re.search(r'[a-zA-Z]{2,}', text))
-
-  # 1. فحص الرسائل العربية (في حال كان الوضع en أو both)
-  if has_arabic:
-    if mode not in ('en', 'both'):
-      return None
-
-    clean_ar = text.strip()
-    # تجاهل الضحك المتكرر مثل هههههه أو ااااا
-    if re.fullmatch(r'[هـاواي\s]+', clean_ar):
-      return None
-
-    ignore_ar = {
-        'هلا', 'اهلين', 'السلام عليكم', 'وعليكم السلام', 'كفو', 'ولكم',
-        'باك', 'تيت', 'برب', 'يسلمو', 'مشكور', 'تمام', 'اوك', 'طيب',
-        'يب', 'لا', 'اي', 'صح', 'منور', 'منورين', 'حيالله', 'الله يحييك',
-    }
-    if clean_ar in ignore_ar or len(clean_ar) < 4:
-      return None
-
-    return 'en'
-
-  # 2. فحص رسائل العربيزي (في حال كان الوضع arabizi أو both)
-  if mode in ('arabizi', 'both') and has_latin:
-    ignore_list = {
-        'gg', 'ggg', 'gggg', 'lol', 'lmao', 'lmfao', 'bro', 'bruh', 'hi', 'hey',
-        'hello', 'bye', 'ok', 'okay', 'yes', 'no', 'nice', 'wp', 'nt', 'gl', 'hf',
-        'glhf', 'omg', 'wtf', 'w', 'l', 'rip', 'ez', 'f', 'ff', 'ty', 'thx',
-        'thanks', 'np', 'idk', 'imo', 'tbh', 'fr', 'cap', 'nocap', 'bet', 'yo',
-        'sup', 'xd', 'hahaha', 'haha', 'hehe',
-    }
-    if text.strip().lower() in ignore_list:
-      return None
-    return 'arabizi'
-
-  return None
+  ignore_list = {
+      'gg', 'ggg', 'gggg', 'lol', 'lmao', 'lmfao', 'bro', 'bruh', 'hi', 'hey',
+      'hello', 'bye', 'ok', 'okay', 'yes', 'no', 'nice', 'wp', 'nt', 'gl', 'hf',
+      'glhf', 'omg', 'wtf', 'w', 'l', 'rip', 'ez', 'f', 'ff', 'ty', 'thx',
+      'thanks', 'np', 'idk', 'imo', 'tbh', 'fr', 'cap', 'nocap', 'bet', 'yo',
+      'sup', 'xd', 'hahaha', 'haha', 'hehe',
+  }
+  if text.strip().lower() in ignore_list:
+    return False
+  return True
 
 
-def build_prompt(direction, clean_text, recent_context, chatters_list):
-  if direction == 'en':
+def build_prompt(mode, clean_text, recent_context, chatters_list):
+  arabizi_rules = (
+      '1. قواعد أرقام العربيزي والحروف المنقوطة (الفاصلة العلوية \' تضيف نقطة'
+      ' للحرف):\n- 2 = أ / ء\n- 3 = ع | 3\' = غ (مثال: sh3\'al = شغال)\n- 5 أو'
+      ' 7\' = خ (مثال: 5er = خير)\n- 6 = ط | 6\' = ظ (مثال: h6f = هطف، 6yb ='
+      ' طيب، 76\' = حظ)\n- 7 = ح\n- 8 = ق أو غ (مثال: 8wyh = قوية، th8l ='
+      ' ثقل)\n- 9 = ص | 9\' = ض (مثال: 5la9 = خلاص، t9\'7k = تضحك، 9\'rory ='
+      ' ضروري)\n- قد تُحذف اللام الشمسية وتُكتب A أو E قبل الحرف (مثال:'
+      ' Anbrh = النبرة، Asalfh = السالفة).\n\n'
+  )
+
+  names_rules = (
+      '2. قواعد الأسماء والسياق (مهم جداً):\n'
+      f'- قائمة المتابعين المتواجدين حالياً في الشات: [{chatters_list}]\n'
+      '- إذا وردت كلمة تشبه اسم شخص أو اختصاراً لاسمه من القائمة أعلاه'
+      ' (مثل Gost لـ ghosts_911)، انقلها صوتياً كاسم (قوست) أو اتركها'
+      ' بالإنجليزي، ولا تترجمها أبداً لمعنى عربي مختلف!\n\n'
+      f'سياق آخر الرسائل في الشات:\n{recent_context}\n\n'
+  )
+
+  if mode == 'en':
+    task_rules = (
+        'المطلوب (وضع ترجمة الإنجليزي فقط):\n'
+        '- إذا كانت الرسالة التالية مكتوبة باللغة الإنجليزية الطبيعية، ترجمها'
+        ' للعربي بلهجة مفهومة وطبيعية تناسب شات تويتش.\n'
+        '- إذا كانت الرسالة مكتوبة بالعربيزي (مثل kef al7al أو sh3\'al)، أو'
+        ' إيموت تويتش لم يُحذف، أو اسم شخص لحاله، أو غير مفهومة؛ أجب بكلمة'
+        ' واحدة فقط هي: SKIP\n'
+    )
     return (
-        'You are an expert Twitch chat translator specializing in Gulf/Saudi'
-        ' Arabic and general Arabic slang.\n\n'
-        'Rules:\n'
-        f'- Active chatters in this channel: [{chatters_list}]\n'
-        '- Keep usernames, gaming terms, and Twitch slang natural in English.\n'
-        '- Translate the Arabic chat message below into natural, casual'
-        ' conversational English that fits a live gaming/chat stream.\n'
-        '- If the message is just random letters, untranslatable noise, or'
-        ' already English, reply with one word only: SKIP\n\n'
-        f'Recent chat context:\n{recent_context}\n\n'
-        'Provide ONLY the English translation without quotes or explanation:\n'
-        f'{clean_text}'
+        'أنت مترجم خبير لشات تويتش متخصص في ترجمة الإنجليزي إلى العربي.\n\n'
+        + names_rules
+        + task_rules
+        + f'\nأعطني النتيجة فقط بدون أي شرح:\n{clean_text}'
     )
 
+  if mode == 'both':
+    task_rules = (
+        'المطلوب (وضع ترجمة العربيزي + الإنجليزي معاً):\n'
+        '- إذا كانت الرسالة مكتوبة بالعربيزي، ترجمها للعربي باللهجة'
+        ' السعودية/الخليجية بدقة.\n'
+        '- إذا كانت الرسالة مكتوبة باللغة الإنجليزية الطبيعية (مثل how are you'
+        ' أو why did you do that)، ترجمها للعربي بلهجة مفهومة وطبيعية تناسب'
+        ' شات تويتش.\n'
+        '- إذا كانت إيموت تويتش لم يُحذف، أو اسم شخص لحاله، أو حروف عشوائية'
+        ' غير مفهومة؛ أجب بكلمة واحدة فقط هي: SKIP\n'
+    )
+    return (
+        'أنت مترجم خبير لشات تويتش متخصص في ترجمة العربيزي والإنجليزي إلى'
+        ' العربي باللهجة السعودية والخليجية.\n\n'
+        + arabizi_rules
+        + names_rules
+        + task_rules
+        + f'\nأعطني النتيجة فقط بدون أي شرح:\n{clean_text}'
+    )
+
+  # الوضع الافتراضي: arabizi
+  task_rules = (
+      'المطلوب (وضع ترجمة العربيزي فقط):\n'
+      '- إذا كانت الرسالة التالية مكتوبة بالعربيزي، ترجمها للعربي باللهجة'
+      ' السعودية/الخليجية بدقة. التزم بحروف الكلمة المكتوبة ولا تخمّن كلمة'
+      ' بعيدة.\n'
+      '- إذا كانت كلام إنجليزي طبيعي بالكامل، أو إيموت تويتش لم يُحذف، أو'
+      ' اسم شخص لحاله، أو غير مفهومة؛ أجب بكلمة واحدة فقط هي: SKIP\n'
+  )
   return (
       'أنت مترجم خبير لشات تويتش متخصص في العربيزي باللهجة السعودية'
-      ' والخليجية.\n\n1. قواعد أرقام العربيزي والحروف المنقوطة (الفاصلة'
-      " العلوية ' تضيف نقطة للحرف):\n- 2 = أ / ء\n- 3 = ع | 3' = غ (مثال:"
-      " sh3'al = شغال)\n- 5 أو 7' = خ (مثال: 5er = خير)\n- 6 = ط | 6' = ظ"
-      " (مثال: h6f = هطف، 6yb = طيب، 76' = حظ)\n- 7 = ح\n- 8 = ق أو غ"
-      " (مثال: 8wyh = قوية، th8l = ثقل)\n- 9 = ص | 9' = ض (مثال: 5la9 ="
-      " خلاص، t9'7k = تضحك، 9'rory = ضروري)\n\n2. قواعد الأسماء والسياق"
-      ' (مهم جداً):\n- قائمة المتابعين المتواجدين حالياً في الشات:'
-      f' [{chatters_list}]\n- إذا وردت كلمة تشبه اسم شخص أو اختصاراً'
-      ' لاسمه من القائمة أعلاه (مثل Gost لـ ghosts_911)، انقلها صوتياً'
-      ' كاسم (قوست) أو اتركها بالإنجليزي، ولا تترجمها أبداً لمعنى عربي'
-      ' مختلف!\n- قد تُحذف اللام الشمسية وتُكتب A أو E قبل الحرف (مثال:'
-      ' Anbrh = النبرة، Asalfh = السالفة).\n\nسياق آخر الرسائل في الشات:'
-      f'\n{recent_context}\n\nالمطلوب:\n- إذا كانت الرسالة التالية مكتوبة'
-      ' بالعربيزي، ترجمها للعربي باللهجة السعودية/الخليجية بدقة. التزم'
-      ' بحروف الكلمة المكتوبة ولا تخمّن كلمة بعيدة.\n- إذا كانت كلام'
-      ' إنجليزي طبيعي بالكامل، أو إيموت تويتش لم يُحذف، أو اسم شخص لحاله،'
-      ' أو غير مفهومة؛ أجب بكلمة واحدة فقط هي: SKIP\n\nأعطني النتيجة فقط'
-      f' بدون أي شرح:\n{clean_text}'
+      ' والخليجية.\n\n'
+      + arabizi_rules
+      + names_rules
+      + task_rules
+      + f'\nأعطني النتيجة فقط بدون أي شرح:\n{clean_text}'
   )
 
 
@@ -328,14 +340,12 @@ class PublicArabiziBot(commands.Bot):
     if now - last_translation_time[channel_name] < 2.0:
       return
 
-    current_mode = channel_modes.get(channel_name, 'arabizi')
-    direction = needs_check(clean_text, current_mode)
-
-    if direction:
+    if needs_check(clean_text):
       try:
+        current_mode = channel_modes.get(channel_name, 'arabizi')
         chatters_list = ', '.join(recent_chatters[channel_name])
         prompt = build_prompt(
-            direction, clean_text, recent_context, chatters_list
+            current_mode, clean_text, recent_context, chatters_list
         )
         response = client.models.generate_content(
             model='gemini-3.5-flash-lite',
@@ -372,7 +382,7 @@ class PublicArabiziBot(commands.Bot):
     if choice not in VALID_MODES:
       await ctx.send(
           ' خيار غير صحيح! استخدم: !mode arabizi (عربيزي لعربي) | !mode en'
-          ' (عربي لإنجليزي) | !mode both (الكل)'
+          ' (إنجليزي لعربي) | !mode both (الكل لعربي)'
       )
       return
 
@@ -380,9 +390,9 @@ class PublicArabiziBot(commands.Bot):
     save_modes(channel_modes)
 
     labels = {
-        'arabizi': 'ترجمة الإنجليزي المعرب إلى عربي (arabizi)',
-        'en': 'ترجمة الشات العربي إلى إنجليزي (en)',
-        'both': 'الترجمة بالاتجاهين: عربيزي لعربي + عربي لإنجليزي (both)',
+        'arabizi': 'ترجمة العربيزي فقط إلى عربي (arabizi)',
+        'en': 'ترجمة الإنجليزي فقط إلى عربي (en)',
+        'both': 'ترجمة العربيزي والإنجليزي معاً إلى عربي (both)',
     }
     await ctx.send(f' تم تحديث وضع الترجمة إلى: {labels[choice]}')
 
