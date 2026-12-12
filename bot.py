@@ -8,6 +8,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import urllib.error
 from google import genai
 from twitchio.ext import commands
 
@@ -42,7 +43,7 @@ client = genai.Client(api_key=GEMINI_API_KEY)
 
 
 def send_discord_log(title: str, description: str, color: int = 0xFFD700):
-  """إرسال تنبيهات وتقارير البوت إلى ديسكورد في الخلفية بدون تأخير الشات."""
+  """إرسال تنبيهات وتقارير البوت إلى ديسكورد مع معالجة الـ Rate Limit (429)."""
   if not DISCORD_WEBHOOK_URL:
     return
 
@@ -56,20 +57,32 @@ def send_discord_log(title: str, description: str, color: int = 0xFFD700):
             'footer': {'text': '28duckybot Monitor'},
         }]
     }
-    try:
-      data = json.dumps(payload).encode('utf-8')
-      req = urllib.request.Request(
-          DISCORD_WEBHOOK_URL,
-          data=data,
-          headers={
-              'Content-Type': 'application/json',
-              'User-Agent': '28duckybot-Monitor/1.0',
-          },
-          method='POST',
-      )
-      urllib.request.urlopen(req, timeout=5)
-    except Exception as e:
-      print(f'فشل إرسال إشعار ديسكورد: {e}')
+    data = json.dumps(payload).encode('utf-8')
+    headers = {
+        'Content-Type': 'application/json',
+        'User-Agent': '28duckybot-Monitor/1.0',
+    }
+
+    for attempt in range(3):
+      try:
+        req = urllib.request.Request(
+            DISCORD_WEBHOOK_URL,
+            data=data,
+            headers=headers,
+            method='POST',
+        )
+        urllib.request.urlopen(req, timeout=5)
+        return
+      except urllib.error.HTTPError as e:
+        if e.code == 429:
+          retry_after = float(e.headers.get('Retry-After', 5))
+          time.sleep(min(retry_after, 15))
+        else:
+          print(f'فشل إرسال إشعار ديسكورد: HTTP {e.code}')
+          return
+      except Exception as e:
+        print(f'فشل إرسال إشعار ديسكورد: {e}')
+        return
 
   threading.Thread(target=_post, daemon=True).start()
 
