@@ -33,6 +33,8 @@ COMMON_ARABIZI = {
     '63mh': 'طعمة',
     'la2': 'لا',
     '7bb': 'حبيبي',
+    '5l6bee6a': 'خلطبيطة',
+    '5l6abe6a': 'خلطبيطة',
 }
 
 chat_history = defaultdict(lambda: deque(maxlen=5))
@@ -338,6 +340,14 @@ def build_prompt(mode, clean_text, recent_context, chatters_list):
       ' بالإنجليزي، ولا تترجمها أبداً لمعنى عربي مختلف!\n\n'
       f'سياق آخر الرسائل في الشات (للفهم فقط، لا تترجمه):\n{recent_context}\n\n'
   )
+  few_shot_examples = (
+      '3. أمثلة توضيحية لطريقة الترجمة الدقيقة (قلّد هذا الأسلوب):\n'
+      '- <chat_message>5l6bee6a bl 9al9a</chat_message> -> خلطبيطة بالصلصة\n'
+      '- <chat_message>la t6wl 3lina</chat_message> -> لا تطول علينا\n'
+      '- <chat_message>m3lish ma shft</chat_message> -> معليش ما شفت\n'
+      '- <chat_message>ya klb</chat_message> -> يا كلب\n'
+      '- <chat_message>be ready</chat_message> -> استعدوا\n\n'
+  )
 
   if mode == 'en':
     task_rules = (
@@ -373,6 +383,7 @@ def build_prompt(mode, clean_text, recent_context, chatters_list):
         + strict_translator_rules
         + arabizi_rules
         + names_rules
+        + few_shot_examples
         + task_rules
         + f'\n<chat_message>{clean_text}</chat_message>'
     )
@@ -391,6 +402,7 @@ def build_prompt(mode, clean_text, recent_context, chatters_list):
       + strict_translator_rules
       + arabizi_rules
       + names_rules
+      + few_shot_examples
       + task_rules
       + f'\n<chat_message>{clean_text}</chat_message>'
   )
