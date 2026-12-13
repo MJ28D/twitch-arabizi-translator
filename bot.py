@@ -41,7 +41,6 @@ chat_history = defaultdict(lambda: deque(maxlen=5))
 recent_chatters = defaultdict(lambda: deque(maxlen=15))
 channel_emotes = defaultdict(set)
 last_translation_time = defaultdict(float)
-ignored_bots = {'nightbot', 'streamelements', 'moobot', 'fossabot'}
 
 bot_start_time = time.time()
 stats = {
@@ -184,7 +183,68 @@ def save_modes(modes_dict):
   with open(MODES_FILE, 'w', encoding='utf-8') as f:
     json.dump(modes_dict, f, ensure_ascii=False, indent=2)
 
+IGNORED_FILE = 'ignored_users.json'
+DEFAULT_IGNORED_BOTS = {
+    BOT_CHANNEL,
+    'nightbot',
+    'streamelements',
+    'streamlabs',
+    'moobot',
+    'fossabot',
+    'wizebot',
+    'botrix',
+    'soundalerts',
+    'sery_bot',
+    'kofistreambot',
+    'pokemoncommunitygame',
+    'pretzelrocks',
+    'own3d',
+}
 
+
+def load_ignored():
+  ignored = {}
+  if UPSTASH_URL and UPSTASH_TOKEN:
+    try:
+      req = urllib.request.Request(
+          f'{UPSTASH_URL}/get/twitch_bot_ignored',
+          headers={'Authorization': f'Bearer {UPSTASH_TOKEN}'},
+      )
+      with urllib.request.urlopen(req, timeout=5) as res:
+        data = json.loads(res.read().decode())
+        if data.get('result'):
+          ignored.update(json.loads(data['result']))
+          return ignored
+    except Exception as e:
+      print(f'خطأ في قراءة Upstash (ignored): {e}')
+
+  if os.path.exists(IGNORED_FILE):
+    try:
+      with open(IGNORED_FILE, 'r', encoding='utf-8') as f:
+        ignored.update(json.load(f))
+    except Exception:
+      pass
+  return ignored
+
+
+def save_ignored(ignored_dict):
+  if UPSTASH_URL and UPSTASH_TOKEN:
+    try:
+      payload = urllib.parse.quote(json.dumps(ignored_dict))
+      req = urllib.request.Request(
+          f'{UPSTASH_URL}/set/twitch_bot_ignored/{payload}',
+          headers={'Authorization': f'Bearer {UPSTASH_TOKEN}'},
+      )
+      urllib.request.urlopen(req, timeout=5)
+      return
+    except Exception as e:
+      print(f'خطأ في الحفظ بـ Upstash (ignored): {e}')
+
+  with open(IGNORED_FILE, 'w', encoding='utf-8') as f:
+    json.dump(ignored_dict, f, ensure_ascii=False, indent=2)
+
+
+channel_ignored = load_ignored()
 active_channels = load_channels()
 channel_modes = load_modes()
 
@@ -444,18 +504,20 @@ class PublicArabiziBot(commands.Bot):
       return
 
     author_name = message.author.name.lower()
+    custom_ignored = set(channel_ignored.get(channel_name, []))
+    if author_name in DEFAULT_IGNORED_BOTS or author_name in custom_ignored:
+      return
+
     raw_text = message.content
 
-    if author_name not in ignored_bots:
-      if message.author.name not in recent_chatters[channel_name]:
-        recent_chatters[channel_name].append(message.author.name)
+    if message.author.name not in recent_chatters[channel_name]:
+      recent_chatters[channel_name].append(message.author.name)
 
     clean_text = strip_emotes(raw_text, message.tags, channel_name)
 
     recent_context = '\n'.join(chat_history[channel_name])
-    if author_name not in ignored_bots and clean_text:
+    if clean_text:
       chat_history[channel_name].append(f'{message.author.name}: {clean_text}')
-
     now = time.time()
     if now - last_translation_time[channel_name] < 2.0:
       return
@@ -634,6 +696,57 @@ class PublicArabiziBot(commands.Bot):
       active_channels[channel_name] = True
       save_channels(active_channels)
       await ctx.send(' تم تفعيل الترجمة التلقائية في هذا الشات.')
+  @commands.command(name='ignore')
+  async def ignore_cmd(self, ctx, target: str = None):
+    if not (
+        ctx.author.is_mod
+        or ctx.author.is_broadcaster
+        or ctx.author.name.lower() == ADMIN_USER
+    ):
+      return
+
+    if not target:
+      await ctx.send(' اكتب اسم الحساب أو البوت للتجاهل: !ignore @username')
+      return
+
+    channel_name = ctx.channel.name.lower()
+    user_to_ignore = target.lower().replace('@', '').strip()
+
+    ignored_list = channel_ignored.get(channel_name, [])
+    if (
+        user_to_ignore not in ignored_list
+        and user_to_ignore not in DEFAULT_IGNORED_BOTS
+    ):
+      ignored_list.append(user_to_ignore)
+      channel_ignored[channel_name] = ignored_list
+      save_ignored(channel_ignored)
+
+    await ctx.send(f' تم تجاهل {user_to_ignore} ولن يتم ترجمة رسائله.')
+
+  @commands.command(name='unignore')
+  async def unignore_cmd(self, ctx, target: str = None):
+    if not (
+        ctx.author.is_mod
+        or ctx.author.is_broadcaster
+        or ctx.author.name.lower() == ADMIN_USER
+    ):
+      return
+
+    if not target:
+      await ctx.send(' اكتب اسم الحساب لإلغاء التجاهل: !unignore @username')
+      return
+
+    channel_name = ctx.channel.name.lower()
+    user_to_unignore = target.lower().replace('@', '').strip()
+
+    ignored_list = channel_ignored.get(channel_name, [])
+    if user_to_unignore in ignored_list:
+      ignored_list.remove(user_to_unignore)
+      channel_ignored[channel_name] = ignored_list
+      save_ignored(channel_ignored)
+      await ctx.send(f' تم إلغاء تجاهل {user_to_unignore}.')
+    else:
+      await ctx.send(f' {user_to_unignore} غير موجود في قائمة التجاهل المخصصة.')
 
 
 if __name__ == '__main__':
