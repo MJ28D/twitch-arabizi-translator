@@ -549,6 +549,7 @@ class PublicArabiziBot(commands.Bot):
             ),
         )
         result = response.text.strip()
+        result = re.sub(r'</?chat_message>', '', result).strip()
 
         if result.upper() != 'SKIP' and result != '':
           last_translation_time[channel_name] = time.time()
