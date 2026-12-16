@@ -543,7 +543,7 @@ class PublicArabiziBot(commands.Bot):
         
         models_to_try = [
             'gemini-3.5-flash-lite',
-            'gemini-2.5-flash-lite',
+            'gemini-3.5-flash',
             'gemini-2.5-flash',
         ]
         response = None
@@ -562,7 +562,10 @@ class PublicArabiziBot(commands.Bot):
             break
           except Exception as m_err:
             last_err = m_err
-            if '503' in str(m_err) or 'UNAVAILABLE' in str(m_err):
+            if any(
+                code in str(m_err)
+                for code in ('503', 'UNAVAILABLE', '404', 'NOT_FOUND')
+            ):
               continue
             raise
 
