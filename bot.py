@@ -540,14 +540,35 @@ class PublicArabiziBot(commands.Bot):
         prompt = build_prompt(
             current_mode, clean_text, recent_context, chatters_list
         )
-        response = client.models.generate_content(
-            model='gemini-3.5-flash-lite',
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                temperature=0.1,
-                max_output_tokens=120,
-            ),
-        )
+        
+        models_to_try = [
+            'gemini-3.5-flash-lite',
+            'gemini-2.5-flash-lite',
+            'gemini-2.5-flash',
+        ]
+        response = None
+        last_err = None
+
+        for model_name in models_to_try:
+          try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    temperature=0.1,
+                    max_output_tokens=120,
+                ),
+            )
+            break
+          except Exception as m_err:
+            last_err = m_err
+            if '503' in str(m_err) or 'UNAVAILABLE' in str(m_err):
+              continue
+            raise
+
+        if response is None:
+          raise last_err
+
         result = response.text.strip()
         result = re.sub(r'</?chat_message>', '', result).strip()
 
@@ -556,16 +577,18 @@ class PublicArabiziBot(commands.Bot):
           stats['translations_total'] += 1
           stats['translations_since_report'] += 1
           await message.channel.send(f' @{message.author.name}: {result}')
+
       except Exception as e:
         stats['errors_since_report'] += 1
         print(f'خطأ في قناة {channel_name}: {e}')
-        send_discord_log(
-            ' خطأ أثناء الترجمة (Gemini API)',
-            f'• **القناة:** `{channel_name}`\n'
-            f'• **الرسالة:** `{clean_text[:100]}`\n'
-            f'• **الخطأ:** ```{str(e)[:400]}```',
-            0xE74C3C,
-        )
+        if '503' not in str(e) and 'UNAVAILABLE' not in str(e):
+          send_discord_log(
+              ' خطأ أثناء الترجمة (Gemini API)',
+              f'• **القناة:** `{channel_name}`\n'
+              f'• **الرسالة:** `{clean_text[:100]}`\n'
+              f'• **الخطأ:** ```{str(e)[:400]}```',
+              0xE74C3C,
+          )
 
   @commands.command(name='mode')
   async def mode_cmd(self, ctx, new_mode: str = None):
